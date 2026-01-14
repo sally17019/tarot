@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>塔羅抽牌</title>
+  <meta name="theme-color" content="#0b1220" />
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="塔羅抽牌">
+
+  <style>
+    :root { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", Arial, sans-serif; }
+    body { margin: 0; padding: 16px; background: #0b1220; color: #e8edf7; }
+    .card { background: #121b2f; border: 1px solid #223055; border-radius: 14px; padding: 14px; max-width: 860px; margin: 0 auto 14px; }
+    h1 { font-size: 20px; margin: 0 0 10px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    label { font-size: 14px; opacity: 0.95; }
+    input[type="number"] { width: 90px; padding: 10px; border-radius: 10px; border: 1px solid #2a3a66; background: #0b1220; color: #e8edf7; }
+    .toggle { display: inline-flex; gap: 8px; align-items: center; padding: 10px 12px; border: 1px solid #2a3a66; border-radius: 12px; background: #0b1220; }
+    button { padding: 12px 14px; border-radius: 12px; border: 1px solid #2a3a66; background: #1a2b55; color: #e8edf7; font-weight: 700; }
+    button:active { transform: translateY(1px); }
+    .muted { opacity: 0.8; font-size: 13px; line-height: 1.45; }
+    .results { display: grid; gap: 10px; margin-top: 12px; }
+    .resultItem { background: #0b1220; border: 1px solid #2a3a66; border-radius: 12px; padding: 12px; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; border: 1px solid #2a3a66; font-size: 12px; opacity: 0.95; margin-left: 8px; }
+    .upright { background: rgba(46, 204, 113, 0.10); }
+    .reversed { background: rgba(231, 76, 60, 0.10); }
+    .footerRow { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+    .meaning { margin-top: 8px; line-height: 1.45; font-size: 14px; }
+    .meaning b { font-weight: 800; }
+    .grid2 { display: grid; gap: 8px; margin-top: 8px; }
+    @media (min-width: 720px) { .grid2 { grid-template-columns: 1fr 1fr; } }
+    .toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #111a2e; border: 1px solid #2a3a66; padding: 10px 12px; border-radius: 12px; opacity: 0; transition: opacity 0.2s ease; }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+
+<body>
+  <div class="card">
+    <h1>塔羅抽牌（中文牌名＋牌義）</h1>
+
+    <div class="row" style="margin-top: 8px;">
+      <label>抽幾張：</label>
+      <input id="count" type="number" min="1" max="10" value="3" />
+      <div class="toggle">
+        <input id="dup" type="checkbox" />
+        <label for="dup" style="margin:0;">允許重複抽到同一張</label>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top: 10px;">
+      <button id="drawBtn">開始抽牌</button>
+      <button id="shuffleBtn">重新洗牌</button>
+    </div>
+
+    <div class="muted" style="margin-top: 10px;">
+      一般建議「不重複抽牌」。每張牌會隨機正位/逆位；牌義為關鍵字摘要（適合快速解讀）。
+    </div>
+
+    <div id="results" class="results" aria-live="polite"></div>
+
+    <div class="footerRow">
+      <button id="copyBtn" disabled>複製結果</button>
+      <button id="clearBtn" disabled>清空</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    // =========================
+    // 牌庫：英文名 / 中文名 / 正位關鍵字 / 逆位關鍵字
+    // =========================
+    const CARD_INFO = {};
+
+    // ---- 大阿爾克那 22 張 ----
+    const MAJORS = [
+      ["The Fool","愚者","新開始、自由、冒險、直覺、純真","魯莽、逃避、衝動、缺乏計畫、天真過頭"],
+      ["The Magician","魔術師","意志、創造、資源整合、行動力、顯化","操控、分心、空轉、技巧用錯、表面功夫"],
+      ["The High Priestess","女祭司","直覺、潛意識、內在智慧、觀察、靜待","封閉、迷惘、忽略直覺、秘密造成壓力、資訊不足"],
+      ["The Empress","女皇","滋養、豐盛、關係照顧、創造力、安定","過度依賴、怠惰、焦慮、控制欲、失衡的照顧"],
+      ["The Emperor","皇帝","秩序、界線、權威、穩定、責任","僵化、專制、失控、界線不清、權力拉扯"],
+      ["The Hierophant","教皇","傳統、學習、制度、價值觀、指導","反叛、僵化規範、道德壓力、盲從/反彈、形式大於內容"],
+      ["The Lovers","戀人","選擇、契合、關係、合作、價值一致","猶豫、誘惑、價值衝突、關係失衡、不忠/搖擺"],
+      ["The Chariot","戰車","前進、目標、意志力、掌控、突破","失控、方向混亂、逞強、拖延、動力不足"],
+      ["Strength","力量","勇氣、溫柔的力量、耐心、自信、療癒","自我懷疑、情緒失控、壓抑、沒耐心、內耗"],
+      ["The Hermit","隱者","內省、獨處、尋找答案、慢下來、智慧","孤立、逃避、人際疏離、過度封閉、迷失方向"],
+      ["Wheel of Fortune","命運之輪","轉機、循環、運勢變動、機會、因果","停滯、抗拒改變、壞循環、錯失機會、無力感"],
+      ["Justice","正義","公平、因果、決策、誠實、責任","不公、偏見、逃避責任、模糊真相、失衡"],
+      ["The Hanged Man","吊人","換角度、暫停、放下、等待、犧牲","卡住、拖延、無效犧牲、執著、停滯不前"],
+      ["Death","死神","結束與重生、斷捨離、轉化、翻篇","抗拒改變、停留過去、難以放手、轉型痛苦、延宕"],
+      ["Temperance","節制","平衡、調和、耐心、整合、療癒","失衡、極端、失控、急躁、過度消耗"],
+      ["The Devil","惡魔","束縛、慾望、依賴、誘惑、陰影","解脫、覺醒、戒斷、看清依賴、重掌主導權"],
+      ["The Tower","高塔","突變、真相揭露、瓦解、清醒、重建起點","避免崩塌、延後爆發、恐懼改變、假象維持、餘震"],
+      ["The Star","星星","希望、療癒、信念、靈感、指引","失望、缺乏信心、疲憊、悲觀、靈感枯竭"],
+      ["The Moon","月亮","不安、直覺、迷霧、潛意識、夢境","看清、恐懼減弱、真相浮現、釐清、焦慮緩解"],
+      ["The Sun","太陽","成功、喜悅、清晰、活力、好消息","延遲、過度樂觀、疲憊、壓力、光芒被遮住"],
+      ["Judgement","審判","覺醒、召喚、反思、重生、第二次機會","自我否定、逃避反思、拖延決定、難以原諒、錯失召喚"],
+      ["The World","世界","完成、圓滿、里程碑、整合、下一階段","未完成、拖尾、缺少收尾、停在舒適圈、延遲達成"]
+    ];
+
+    // ---- 小阿爾克那（四組：權杖/聖杯/寶劍/錢幣）簡要牌義 ----
+    // 牌義採「關鍵字」：足夠實用但不冗長
+    const SUIT_ZH = {
+      "Wands": "權杖",
+      "Cups": "聖杯",
+      "Swords": "寶劍",
+      "Pentacles": "錢幣"
+    };
+
+    const RANK_ZH = {
+      "Ace":"王牌","2":"二","3":"三","4":"四","5":"五","6":"六","7":"七","8":"八","9":"九","10":"十",
+      "Page":"侍者","Knight":"騎士","Queen":"皇后","King":"國王"
+    };
+
+    // 各花色的「通用」正/逆位關鍵字模板（依花色調性）
+    // 再針對每個數字/宮廷做細化（簡潔版）
+    const MINOR_KEYWORDS = {
+      Wands: {
+        toneU: "行動、熱情、創意、企圖",
+        toneR: "拖延、分心、耗竭、衝動"
+      },
+      Cups: {
+        toneU: "情感、連結、直覺、關係",
+        toneR: "情緒波動、失衡、逃避、落空"
+      },
+      Swords: {
+        toneU: "理性、決策、溝通、真相",
+        toneR: "焦慮、衝突、誤解、思緒過載"
+      },
+      Pentacles: {
+        toneU: "金錢、現實、工作、資源",
+        toneR: "不穩、延遲、浪費、缺乏安全感"
+      }
+    };
+
+    // 數字牌（A-10）簡化意義
+    const NUM_MEANINGS = {
+      "Ace":  ["開端、種子、機會", "機會延遲、開端卡住"],
+      "2":    ["選擇、平衡、協作", "拉扯、猶豫、失衡"],
+      "3":    ["成長、合作、擴展", "協作不順、進度卡關"],
+      "4":    ["穩定、休整、基礎", "停滯、保守、壓抑"],
+      "5":    ["挑戰、摩擦、變動", "內耗、衝突擴大、失控"],
+      "6":    ["順利、支持、修復", "失衡、回報延遲、挫折"],
+      "7":    ["堅持、評估、策略", "疑心、策略失效、退縮"],
+      "8":    ["推進、專注、效率", "拖延、分心、效率低"],
+      "9":    ["成果、信心、成熟", "不安、過度擔憂、失望"],
+      "10":   ["完成、壓力高峰、結束一輪", "負擔過重、崩潰、難以收尾"]
+    };
+
+    // 宮廷牌（侍者/騎士/皇后/國王）簡化意義
+    const COURT_MEANINGS = {
+      "Page":   ["訊息、學習、新想法", "不成熟、消息不明、三分鐘熱度"],
+      "Knight": ["行動、推進、追求目標", "魯莽、衝過頭、方向偏差"],
+      "Queen":  ["內在掌握、成熟、照顧與管理", "情緒/控制失衡、過度介入"],
+      "King":   ["主導、穩健、承擔責任、整合資源", "固執、專斷、失去彈性"]
+    };
+
+    function addCardInfo(en, zh, up, rev) {
+      CARD_INFO[en] = { zh, up, rev };
+    }
+
+    // 載入大牌
+    for (const [en, zh, up, rev] of MAJORS) addCardInfo(en, zh, up, rev);
+
+    // 生成小牌 56 張
+    const SUITS = ["Wands","Cups","Swords","Pentacles"];
+    const RANKS = ["Ace","2","3","4","5","6","7","8","9","10","Page","Knight","Queen","King"];
+
+    for (const suit of SUITS) {
+      const sZh = SUIT_ZH[suit];
+      const tones = MINOR_KEYWORDS[suit];
+
+      for (const rank of RANKS) {
+        const en = `${rank} of ${suit}`;
+        const rZh = RANK_ZH[rank];
+        const zh = `${sZh}${rZh}`;
+
+        let baseU = "", baseR = "";
+        if (rank === "Ace") [baseU, baseR] = NUM_MEANINGS["Ace"];
+        else if (["2","3","4","5","6","7","8","9","10"].includes(rank)) [baseU, baseR] = NUM_MEANINGS[rank];
+        else [baseU, baseR] = COURT_MEANINGS[rank];
+
+        const up = `${tones.toneU}；${baseU}`;
+        const rev = `${tones.toneR}；${baseR}`;
+
+        addCardInfo(en, zh, up, rev);
+      }
+    }
+
+    // =========================
+    // 抽牌邏輯
+    // =========================
+    function buildDeck() {
+      const deck = [];
+      // 大牌（用 MAJORS 的英文名）
+      for (const [en] of MAJORS) deck.push({ name: en, arcana: "Major" });
+      // 小牌
+      for (const suit of SUITS) for (const rank of RANKS) deck.push({ name: `${rank} of ${suit}`, arcana: "Minor" });
+      return deck;
+    }
+
+    function shuffle(array) {
+      for (let i = array.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [array[i], array[j]] = [array[j], array[i]];
+      }
+      return array;
+    }
+
+    let deck = shuffle(buildDeck());
+    let lastResults = [];
+
+    const $ = (id) => document.getElementById(id);
+    const resultsEl = $("results");
+    const toastEl = $("toast");
+
+    function toast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      setTimeout(() => toastEl.classList.remove("show"), 1200);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+    }
+
+    function formatPick(cardObj) {
+      const reversed = Math.random() < 0.5;
+      const info = CARD_INFO[cardObj.name] || { zh: cardObj.name, up: "", rev: "" };
+      return {
+        en: cardObj.name,
+        zh: info.zh,
+        arcana: cardObj.arcana,
+        orientation: reversed ? "Reversed" : "Upright",
+        up: info.up,
+        rev: info.rev
+      };
+    }
+
+    function drawCards(n, allowDuplicates) {
+      if (!Number.isFinite(n) || n <= 0) throw new Error("抽牌數量必須是正整數");
+
+      const results = [];
+      if (allowDuplicates) {
+        for (let i = 0; i < n; i++) {
+          const pick = deck[Math.floor(Math.random() * deck.length)];
+          results.push(formatPick(pick));
+        }
+      } else {
+        if (n > deck.length) throw new Error(`不允許重複時，最多只能抽 ${deck.length} 張（你選了 ${n}）`);
+        for (let i = 0; i < n; i++) {
+          const pick = deck.shift();
+          results.push(formatPick(pick));
+        }
+      }
+      return results;
+    }
+    function renderResults(results) {
+      resultsEl.innerHTML = "";
+      results.forEach((r, idx) => {
+        const isU = r.orientation === "Upright";
+        const meaning = isU ? r.up : r.rev;
+
+        const div = document.createElement("div");
+        div.className = "resultItem " + (isU ? "upright" : "reversed");
+        div.innerHTML = `
+          <div style="font-weight:900; font-size:16px;">
+            ${idx + 1}. ${escapeHtml(r.zh)}
+            <span class="badge">${isU ? "正位" : "逆位"}</span>
+            <span class="badge">${r.arcana === "Major" ? "大阿爾克那" : "小阿爾克那"}</span>
+          </div>
+
+          <div class="grid2">
+            <div class="meaning"><b>英文：</b>${escapeHtml(r.en)}</div>
+            <div class="meaning"><b>牌義：</b>${escapeHtml(meaning)}</div>
+          </div>
+        `;
+        resultsEl.appendChild(div);
+      });
+
+      $("copyBtn").disabled = results.length === 0;
+      $("clearBtn").disabled = results.length === 0;
+    }
+
+    function resultsToText(results) {
+      return results.map((r, i) => {
+        const ori = (r.orientation === "Upright") ? "正位" : "逆位";
+        const arc = (r.arcana === "Major") ? "大阿爾克那" : "小阿爾克那";
+        const meaning = (r.orientation === "Upright") ? r.up : r.rev;
+        return `${i + 1}. ${r.zh}（${ori} / ${arc}）\n牌義：${meaning}\n英文：${r.en}`;
+      }).join("\n\n");
+    }
+
+    $("drawBtn").addEventListener("click", () => {
+      const n = parseInt($("count").value, 10);
+      const allowDup = $("dup").checked;
+      try {
+        lastResults = drawCards(n, allowDup);
+        renderResults(lastResults);
+        toast("已抽牌");
+      } catch (e) {
+        toast(e.message || "抽牌失敗");
+      }
+    });
+
+    $("shuffleBtn").addEventListener("click", () => {
+      deck = shuffle(buildDeck());
+      lastResults = [];
+      renderResults([]);
+      toast("已重新洗牌");
+    });
+
+    $("copyBtn").addEventListener("click", async () => {
+      if (!lastResults.length) return;
+      const text = resultsToText(lastResults);
+      try {
+        await navigator.clipboard.writeText(text);
+        toast("已複製到剪貼簿");
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        toast("已複製到剪貼簿");
+      }
+    });
+
+    $("clearBtn").addEventListener("click", () => {
+      lastResults = [];
+      renderResults([]);
+      toast("已清空");
+    });
+  </script>
+</body>
+</html>
+
+    function renderResults(results) {
+      resultsEl.innerHTML = "";
+      results.forEach((r, idx) => {
+        const isU = r.orientation === "Upright";
+        const meaning =
